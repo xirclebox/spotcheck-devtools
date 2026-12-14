@@ -26,7 +26,7 @@
     pass: "#3fbf7f",
     attribute: "#e0b84f",
     missing: "#e06a4f",
-    broken: "#e06a4f"
+    broken: "#e0b84f"
   };
 
   var BADGES = {
@@ -191,10 +191,13 @@
   }
 
   function classify(name, description) {
-    if (name) {
-      return SOURCE_KINDS[name.source];
+    if (!name) {
+      return description === "described" ? "attribute" : "missing";
     }
-    return description === "described" ? "attribute" : "missing";
+    if (description === "broken") {
+      return "attribute";
+    }
+    return SOURCE_KINDS[name.source];
   }
 
   function badgeText(name, description) {
@@ -241,7 +244,7 @@
     };
 
     counts[kind] += 1;
-    if (description === "broken") {
+    if (description === "broken" && kind === "attribute") {
       counts.broken += 1;
     }
     el.style.outline = OUTLINES[kind] + " " + COLORS[kind];
@@ -250,11 +253,11 @@
     records.push(record);
   }
 
-  function makeCountLine(kind, word) {
+  function makeCountLine(kind, word, isNested) {
     var line = d.createElement("p");
     var dot = d.createElement("span");
 
-    line.style.cssText = "margin:0;padding:0";
+    line.style.cssText = isNested ? "margin:0;padding:0 0 0 16px" : "margin:0;padding:0";
     dot.textContent = "●";
     dot.style.cssText = "color:" + DOTS[kind] + ";margin-right:6px";
     line.appendChild(dot);
@@ -288,9 +291,9 @@
     wrapper.appendChild(heading);
 
     wrapper.appendChild(makeCountLine("pass", "named by caption"));
-    wrapper.appendChild(makeCountLine("attribute", "named or described by ARIA or title"));
+    wrapper.appendChild(makeCountLine("attribute", "need review"));
+    wrapper.appendChild(makeCountLine("broken", "with a broken description", true));
     wrapper.appendChild(makeCountLine("missing", "no name"));
-    wrapper.appendChild(makeCountLine("broken", "with a broken description"));
 
     close.type = "button";
     close.textContent = "×";
