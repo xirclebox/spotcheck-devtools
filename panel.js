@@ -16,7 +16,7 @@
       name: "Link Accessibility Auditor",
       ns: "__a11yLinkAuditor",
       file: "scripts/link-accessibility-auditor.js",
-      desc: "Checks every link for a real accessible name and flags generic text like “click here”.",
+      desc: "Checks every link for a real accessible name, flags generic text like “click here”, and flags links that share a name but not a destination, or a destination but not a name.",
       linkName: "Link Accessibility Auditor WCAG criteria",
       link: "https://www.spotcheck.tools/link-accessibility-auditor#criteria-heading",
     },

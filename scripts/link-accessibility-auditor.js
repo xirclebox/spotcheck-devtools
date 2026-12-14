@@ -30,6 +30,7 @@
 
   var LEVELS = {
     ok: "green",
+    conflict: "gold",
     short: "gold",
     generic: "red",
     missing: "red",
@@ -37,12 +38,18 @@
 
   var BADGES = {
     ok: "Link text",
+    conflict: "Link text",
     short: "Very short link text, confirm it is descriptive",
     generic: "Generic text out of context",
     missing: "No accessible name",
   };
 
-  var QUOTED_KINDS = ["ok", "generic"];
+  var CONFLICTS = {
+    name: "Same name goes to a different destination",
+    destination: "Same destination has a different name",
+  };
+
+  var QUOTED_KINDS = ["ok", "conflict", "generic"];
 
   var GENERIC_NAMES = [
     "click here",
@@ -56,7 +63,12 @@
   ];
 
   var MIN_NAME_LENGTH = 4;
+  var MAX_LISTED = 2;
+  var MAX_LISTED_LENGTH = 48;
   var HIDDEN_SELECTOR = '[aria-hidden="true"]';
+  var UNEXPOSED_SELECTOR = '[aria-hidden="true"], [inert]';
+  var PLACEHOLDER_HREF = /^(#[0!]?|javascript:.*)$/i;
+  var WEB_PROTOCOL = /^https?:$/;
   var TEXT_NODE = 3;
   var ELEMENT_NODE = 1;
   var NOTE_ATTRIBUTE = "data-a11y-link-check-note";
@@ -183,7 +195,109 @@
     );
   }
 
-  function classify(name) {
+  function isExposed(el) {
+    return (
+      el.getClientRects().length > 0 &&
+      getComputedStyle(el).visibility === "visible" &&
+      !el.closest(UNEXPOSED_SELECTOR)
+    );
+  }
+
+  function destinationOf(el) {
+    var href = normalize(
+      el.getAttribute("href") || el.getAttribute("xlink:href"),
+    );
+    if (!href || PLACEHOLDER_HREF.test(href)) {
+      return "";
+    }
+    try {
+      var url = new URL(href, d.baseURI);
+      if (WEB_PROTOCOL.test(url.protocol)) {
+        url.pathname = url.pathname.replace(/\/+$/, "");
+      }
+      return url.href;
+    } catch (error) {
+      return href;
+    }
+  }
+
+  function describe(el) {
+    var name = accessibleName(el);
+    return {
+      el: el,
+      name: name,
+      nameKey: name.toLowerCase(),
+      destination: isExposed(el) ? destinationOf(el) : "",
+    };
+  }
+
+  function isComparable(link) {
+    return Boolean(link.nameKey && link.destination);
+  }
+
+  function shorten(value) {
+    if (value.length <= MAX_LISTED_LENGTH) {
+      return value;
+    }
+    return value.slice(0, MAX_LISTED_LENGTH) + "…";
+  }
+
+  function unique(values) {
+    return values.filter(function (value, index) {
+      return values.indexOf(value) === index;
+    });
+  }
+
+  function summarize(values) {
+    var distinct = unique(values);
+    var listed = distinct.slice(0, MAX_LISTED).map(shorten).join(", ");
+    var extra = distinct.length - MAX_LISTED;
+    return extra > 0 ? listed + ", and " + extra + " more" : listed;
+  }
+
+  function quotedName(link) {
+    return '"' + shorten(link.name) + '"';
+  }
+
+  function shortDestination(link) {
+    var origin = w.location.origin + "/";
+    return link.destination.indexOf(origin) === 0
+      ? link.destination.slice(origin.length - 1)
+      : link.destination;
+  }
+
+  function findConflicts(link, links) {
+    var notes = [];
+
+    if (!isComparable(link)) {
+      return notes;
+    }
+
+    var sameName = links.filter(function (other) {
+      return (
+        other.nameKey === link.nameKey && other.destination !== link.destination
+      );
+    });
+    var sameDestination = links.filter(function (other) {
+      return (
+        other.destination === link.destination && other.nameKey !== link.nameKey
+      );
+    });
+
+    if (sameName.length) {
+      notes.push(
+        CONFLICTS.name + ": " + summarize(sameName.map(shortDestination)),
+      );
+    }
+    if (sameDestination.length) {
+      notes.push(
+        CONFLICTS.destination + ": " + summarize(sameDestination.map(quotedName)),
+      );
+    }
+    return notes;
+  }
+
+  function classify(name, conflicts) {
     if (!name) {
       return "missing";
     }
@@ -193,27 +307,32 @@
     if (name.length < MIN_NAME_LENGTH) {
       return "short";
     }
+    if (conflicts.length) {
+      return "conflict";
+    }
     return "ok";
   }
 
-  function labelFor(kind, name) {
-    if (QUOTED_KINDS.indexOf(kind) === -1) {
-      return BADGES[kind];
+  function labelFor(kind, name, conflicts) {
+    var label = BADGES[kind];
+    if (QUOTED_KINDS.indexOf(kind) !== -1) {
+      label += ': "' + name + '"';
     }
-    return BADGES[kind] + ': "' + name + '"';
+    return [label].concat(conflicts).join(". ");
   }
 
-  function makeBadge(kind, name) {
+  function makeBadge(kind, label) {
     var badge = d.createElement("span");
 
     badge.setAttribute("data-a11y-link-check", "badge");
     badge.setAttribute("aria-hidden", "true");
-    badge.textContent = labelFor(kind, name);
+    badge.textContent = label;
     badge.style.cssText = [
       "position:absolute",
       "top:0",
       "left:0",
       "transform:translateY(-100%)",
+      "width:max-content",
       "max-width:min(90vw, 24rem)",
       "padding:4px 8px",
       "border-radius:4px",
@@ -222,27 +341,29 @@
       'font:500 16px/1.2 Arial, Helvetica, "Helvetica Neue", sans-serif',
       "z-index:2147483646",
       "pointer-events:none",
-      "white-space: nowrap",
+      "white-space:normal",
+      "overflow-wrap:anywhere",
     ].join(";");
     return badge;
   }
 
-  function mark(el) {
-    var name = accessibleName(el);
-    var kind = classify(name);
+  function mark(link, conflicts) {
+    var el = link.el;
+    var kind = classify(link.name, conflicts);
+    var label = labelFor(kind, link.name, conflicts);
     var color = LEVELS[kind];
     var record = {
       el: el,
       outline: el.style.outline,
       offset: el.style.outlineOffset,
       position: el.style.position,
-      badge: makeBadge(kind, name),
+      badge: makeBadge(kind, label),
     };
 
     counts[color] += 1;
     el.style.outline = OUTLINES[color] + " " + COLORS[color];
     el.style.outlineOffset = OUTLINE_OFFSET;
-    el.setAttribute(NOTE_ATTRIBUTE, labelFor(kind, name));
+    el.setAttribute(NOTE_ATTRIBUTE, label);
     if (getComputedStyle(el).position === "static") {
       el.style.position = "relative";
     }
@@ -250,12 +371,21 @@
     records.push(record);
   }
 
+  function audit() {
+    var links = deepQuery("a").map(describe);
+    var comparable = links.filter(isComparable);
+
+    links.forEach(function (link) {
+      mark(link, findConflicts(link, comparable));
+    });
+  }
+
   function makeCountLine(color, word) {
     var line = d.createElement("p");
     var dot = d.createElement("span");
 
     line.style.cssText = "margin:0;padding:0;color:#fff";
-    dot.textContent = "\u25cf";
+    dot.textContent = "●";
     dot.style.cssText = "color:" + DOTS[color] + ";margin-right:6px";
     line.appendChild(dot);
     line.appendChild(d.createTextNode(counts[color] + " " + word));
@@ -292,7 +422,7 @@
     wrapper.appendChild(makeCountLine("red", "incorrect"));
 
     close.type = "button";
-    close.textContent = "\u00d7";
+    close.textContent = "×";
     close.setAttribute("aria-label", "Clear the link audit results");
     close.style.cssText = [
       "position:absolute",
@@ -334,7 +464,7 @@
     delete w[STATE_KEY];
   }
 
-  deepQuery("a").forEach(mark);
+  audit();
 
   panel = makePanel();
   d.body.appendChild(panel);
